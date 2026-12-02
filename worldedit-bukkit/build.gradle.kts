@@ -69,11 +69,12 @@ dependencies {
     "implementation"(libs.bstats.bukkit)
     "implementation"(libs.fastutil)
 
-    project.project(":worldedit-bukkit:adapters").subprojects.forEach {
-        "adaptersScope"(project(it.path))
-    }
+    // This Folia branch targets Minecraft 1.21.11. Do not bundle 26.x adapters,
+    // which require newer Java/API baselines and cannot run on the target server.
     listOf("1.21.4", "1.21.5", "1.21.6", "1.21.9", "1.21.11").forEach {
-        "adaptersReobfScope"(project(":worldedit-bukkit:adapters:adapter-$it"))
+        val adapter = project(":worldedit-bukkit:adapters:adapter-$it")
+        "adaptersScope"(adapter)
+        "adaptersReobfScope"(adapter)
     }
 }
 
