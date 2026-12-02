@@ -21,17 +21,22 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Set up Java 21
+      - name: Set up Java 25 for Gradle build logic
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build WorldEdit candidate
         run: ./gradlew --no-daemon --max-workers=2 :worldedit-bukkit:shadowJar
+      - name: Switch to Java 21 for Folia runtime
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
 
       - name: Download Folia 1.21.11 and install exact candidate
         shell: bash
