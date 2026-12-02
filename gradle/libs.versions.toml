@@ -5,7 +5,7 @@ sponge-vanillagradle = { id = "org.spongepowered.gradle.vanilla", version.ref = 
 fabric-loom = "net.fabricmc.fabric-loom:1.18.4"
 
 [versions]
-primaryJavaRelease = "25"
+primaryJavaRelease = "21"
 
 kyoriText = "3.0.4"
 piston = "0.6.0"
