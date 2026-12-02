@@ -1,6 +1,8 @@
 import buildlogic.stringyLibs
 import buildlogic.getLibrary
 import buildlogic.primaryJavaReleaseVersion
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.jvm.toolchain.JavaLanguageVersion
 
 plugins {
     id("eclipse")
@@ -22,6 +24,18 @@ crankcaseJava {
         // We're on JDK 21, so System.console() can still be null
         "SystemConsoleNull",
     )
+}
+
+/*
+ * The current upstream Piston annotation processor is built for Java 25.
+ * Compile with the Java 25 compiler so the processor can load, but retain
+ * Java 21 bytecode/API compatibility for the Folia 1.21.11 runtime.
+ */
+tasks.withType<JavaCompile>().configureEach {
+    javaCompiler.set(javaToolchains.compilerFor {
+        languageVersion.set(JavaLanguageVersion.of(25))
+    })
+    options.release.set(primaryJavaReleaseVersion)
 }
 
 crankcaseCheckstyle {
