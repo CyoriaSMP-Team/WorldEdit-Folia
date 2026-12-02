@@ -9,6 +9,9 @@ on:
 
 jobs:
   build:
+    # Folia 1.21.11 has its own Java 21 build/runtime workflows. The upstream
+    # aggregate build also compiles 26.x adapters and is not applicable to this target.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'folia/1.21.11' }}
     name: Build WorldEdit on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
