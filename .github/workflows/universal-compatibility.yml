@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: universal-compat-\${{ github.workflow }}-\${{ github.ref }}
+  group: universal-compat-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -25,11 +25,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: \${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Verify exact candidate
         env:
-          CANDIDATE_SHA: \${{ github.event.pull_request.head.sha || github.sha }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
 
       - name: Set up Java 25
@@ -76,18 +76,18 @@ jobs:
             echo "upstream_adapter_targets=1.21.4,1.21.5,1.21.6,1.21.9,1.21.11,26.1,26.2,26.3"
           } | tee candidate/evidence.txt
         env:
-          CANDIDATE_SHA: \${{ github.event.pull_request.head.sha || github.sha }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Upload exact candidate plugin
         uses: actions/upload-artifact@v6
         with:
-          name: worldedit-universal-candidate-\${{ github.event.pull_request.head.sha || github.sha }}
+          name: worldedit-universal-candidate-${{ github.event.pull_request.head.sha || github.sha }}
           path: candidate/
           if-no-files-found: error
           retention-days: 30
 
   runtime:
-    name: \${{ matrix.platform }} \${{ matrix.minecraft_version }} startup validation
+    name: ${{ matrix.platform }} ${{ matrix.minecraft_version }} startup validation
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: \${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Java 25 runtime
         uses: actions/setup-java@v5
@@ -110,16 +110,16 @@ jobs:
       - name: Download exact candidate plugin
         uses: actions/download-artifact@v6
         with:
-          name: worldedit-universal-candidate-\${{ github.event.pull_request.head.sha || github.sha }}
+          name: worldedit-universal-candidate-${{ github.event.pull_request.head.sha || github.sha }}
           path: candidate
 
       - name: Download platform server and verify checksums
         shell: bash
         run: |
           set -euo pipefail
-          PROJECT="\${{ matrix.platform }}"
-          VERSION="\${{ matrix.minecraft_version }}"
-          API="https://fill.papermc.io/v3/projects/\${PROJECT}/versions/\${VERSION}/builds"
+          PROJECT="${{ matrix.platform }}"
+          VERSION="${{ matrix.minecraft_version }}"
+          API="https://fill.papermc.io/v3/projects/${PROJECT}/versions/${VERSION}/builds"
           USER_AGENT="CyoriaSMP-GitHub-Actions/1.0 (https://cytechteam.dev)"
           BUILDS_JSON="$(curl -fsSL -H "User-Agent: $USER_AGENT" "$API")"
           BUILD_JSON="$(jq -c '[.[] | select(.channel == "STABLE")] | sort_by(.id) | last // empty' <<< "$BUILDS_JSON")"
@@ -154,7 +154,7 @@ jobs:
             sha256sum runtime/plugins/WorldEdit.jar
           } | tee runtime/evidence.txt
         env:
-          CANDIDATE_SHA: \${{ github.event.pull_request.head.sha || github.sha }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Start server and verify WorldEdit enablement
         shell: bash
@@ -186,7 +186,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: worldedit-\${{ matrix.platform }}-\${{ matrix.minecraft_version }}-\${{ github.event.pull_request.head.sha || github.sha }}
+          name: worldedit-${{ matrix.platform }}-${{ matrix.minecraft_version }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             runtime/evidence.txt
             runtime/server.log
