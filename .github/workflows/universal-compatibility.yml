@@ -114,19 +114,34 @@ jobs:
         run: |
           set -euo pipefail
           PROJECT="${{ matrix.platform }}"
-          VERSION="${{ matrix.minecraft_version }}"
-          API="https://fill.papermc.io/v3/projects/${PROJECT}/versions/${VERSION}/builds"
+          REQUESTED_VERSION="${{ matrix.minecraft_version }}"
           USER_AGENT="CyoriaSMP-GitHub-Actions/1.0 (https://cytechteam.dev)"
-          BUILDS_JSON="$(curl -fsSL -H "User-Agent: $USER_AGENT" "$API")"
-          BUILD_JSON="$(jq -c '[.[] | select(.channel == "STABLE")] | sort_by(.id) | last // empty' <<< "$BUILDS_JSON")"
-          test -n "$BUILD_JSON"
-          BUILD="$(jq -r '.id' <<< "$BUILD_JSON")"
-          DOWNLOAD_URL="$(jq -r '.downloads."server:default".url // empty' <<< "$BUILD_JSON")"
-          SERVER_SHA="$(jq -r '.downloads."server:default".checksums.sha256 // empty' <<< "$BUILD_JSON")"
-          test -n "$DOWNLOAD_URL"
-          test -n "$SERVER_SHA"
+
+          PROJECT_JSON="$(curl -fsSL --retry 3 --retry-all-errors -H "User-Agent: $USER_AGENT" "https://fill.papermc.io/v3/projects/$PROJECT")"
+          RESOLVED_VERSION="$(jq -er --arg target "$REQUESTED_VERSION" '
+            .versions as $versions
+            | ([ $versions | to_entries[]
+                | select(.key == $target or any(.value[]; . == $target))
+              ][0]) as $entry
+            | if $entry == null then error("requested Minecraft version is not listed by PaperMC: " + $target)
+              elif any($entry.value[]; . == $target) then $target
+              else $entry.value[0]
+              end
+          ' <<< "$PROJECT_JSON")"
+
+          BUILDS_JSON="$(curl -fsSL --retry 3 --retry-all-errors -H "User-Agent: $USER_AGENT" "https://fill.papermc.io/v3/projects/$PROJECT/versions/$RESOLVED_VERSION/builds")"
+          BUILD_JSON="$(jq -cer '
+            ( [ .[] | select(.channel == "STABLE") ] | sort_by(.id) | last )
+            // ( sort_by(.id) | last )
+            // error("PaperMC returned no builds for requested version")
+          ' <<< "$BUILDS_JSON")"
+
+          BUILD="$(jq -er '.id' <<< "$BUILD_JSON")"
+          CHANNEL="$(jq -er '.channel' <<< "$BUILD_JSON")"
+          DOWNLOAD_URL="$(jq -er '.downloads."server:default".url' <<< "$BUILD_JSON")"
+          SERVER_SHA="$(jq -er '.downloads."server:default".checksums.sha256' <<< "$BUILD_JSON")"
           mkdir -p runtime/plugins
-          curl -fL "$DOWNLOAD_URL" -o runtime/server.jar
+          curl -fL --retry 3 --retry-all-errors "$DOWNLOAD_URL" -o runtime/server.jar
           echo "$SERVER_SHA  runtime/server.jar" | sha256sum -c -
           cp candidate/WorldEdit.jar runtime/plugins/WorldEdit.jar
           printf 'eula=true\n' > runtime/eula.txt
@@ -144,8 +159,10 @@ jobs:
           {
             echo "commit=$CANDIDATE_SHA"
             echo "platform=$PROJECT"
-            echo "minecraft_version=$VERSION"
+            echo "requested_minecraft_version=$REQUESTED_VERSION"
+            echo "resolved_minecraft_version=$RESOLVED_VERSION"
             echo "server_build=$BUILD"
+            echo "server_channel=$CHANNEL"
             echo "server_sha256=$SERVER_SHA"
             sha256sum runtime/plugins/WorldEdit.jar
           } | tee runtime/evidence.txt
