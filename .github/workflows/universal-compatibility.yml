@@ -4,10 +4,6 @@ on:
   pull_request:
     branches:
       - "version/7.4.x"
-  push:
-    branches:
-      - "sync/worldedit-universal-*"
-      - "fix/worldedit-universal-*"
   workflow_dispatch:
 
 permissions:
