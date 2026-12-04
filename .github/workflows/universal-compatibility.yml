@@ -1,0 +1,207 @@
+name: Universal Paper and Folia Compatibility
+
+on:
+  pull_request:
+    branches:
+      - "version/7.4.x"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: universal-compat-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build full upstream adapter matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Build and test all upstream modules and adapters
+        run: ./gradlew --no-daemon --max-workers=2 --console=plain build -s
+
+      - name: Select the Bukkit distribution JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          JAR=""
+          for candidate in worldedit-bukkit/build/libs/*-dist.jar; do
+            if [[ -f "$candidate" ]] && jar tf "$candidate" | grep -qx "plugin.yml"; then
+              JAR="$candidate"
+              break
+            fi
+          done
+          if [[ -z "$JAR" ]]; then
+            for candidate in worldedit-bukkit/build/libs/*.jar; do
+              case "$candidate" in
+                *sources*|*javadoc*|*reobf-adapters*|*tests*) continue ;;
+              esac
+              if [[ -f "$candidate" ]] && jar tf "$candidate" | grep -qx "plugin.yml"; then
+                JAR="$candidate"
+                break
+              fi
+            done
+          fi
+          test -n "$JAR"
+          cp "$JAR" candidate/WorldEdit.jar
+          {
+            echo "commit=$CANDIDATE_SHA"
+            echo "plugin_jar=$JAR"
+            sha256sum candidate/WorldEdit.jar
+            echo "upstream_adapter_targets=1.21.4,1.21.5,1.21.6,1.21.9,1.21.11,26.1,26.2,26.3"
+          } | tee candidate/evidence.txt
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Upload exact candidate plugin
+        uses: actions/upload-artifact@v6
+        with:
+          name: worldedit-universal-candidate-${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 30
+
+  runtime:
+    name: ${{ matrix.platform }} ${{ matrix.minecraft_version }} startup validation
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [paper, folia]
+        minecraft_version: ["1.21.4", "1.21.5", "1.21.6", "1.21.9", "1.21.11", "26.1", "26.2", "26.3"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Java 25 runtime
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Download exact candidate plugin
+        uses: actions/download-artifact@v6
+        with:
+          name: worldedit-universal-candidate-${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+
+      - name: Download platform server and verify checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT="${{ matrix.platform }}"
+          REQUESTED_VERSION="${{ matrix.minecraft_version }}"
+          USER_AGENT="CyoriaSMP-GitHub-Actions/1.0 (https://cytechteam.dev)"
+
+          PROJECT_JSON="$(curl -fsSL --retry 3 --retry-all-errors -H "User-Agent: $USER_AGENT" "https://fill.papermc.io/v3/projects/$PROJECT")"
+          RESOLVED_VERSION="$(jq -er --arg target "$REQUESTED_VERSION" '
+            .versions as $versions
+            | ([ $versions | to_entries[]
+                | select(.key == $target or any(.value[]; . == $target))
+              ][0]) as $entry
+            | if $entry == null then error("requested Minecraft version is not listed by PaperMC: " + $target)
+              elif any($entry.value[]; . == $target) then $target
+              else $entry.value[0]
+              end
+          ' <<< "$PROJECT_JSON")"
+
+          BUILDS_JSON="$(curl -fsSL --retry 3 --retry-all-errors -H "User-Agent: $USER_AGENT" "https://fill.papermc.io/v3/projects/$PROJECT/versions/$RESOLVED_VERSION/builds")"
+          BUILD_JSON="$(jq -cer '
+            ( [ .[] | select(.channel == "STABLE") ] | sort_by(.id) | last )
+            // ( sort_by(.id) | last )
+            // error("PaperMC returned no builds for requested version")
+          ' <<< "$BUILDS_JSON")"
+
+          BUILD="$(jq -er '.id' <<< "$BUILD_JSON")"
+          CHANNEL="$(jq -er '.channel' <<< "$BUILD_JSON")"
+          DOWNLOAD_URL="$(jq -er '.downloads."server:default".url' <<< "$BUILD_JSON")"
+          SERVER_SHA="$(jq -er '.downloads."server:default".checksums.sha256' <<< "$BUILD_JSON")"
+          mkdir -p runtime/plugins
+          curl -fL --retry 3 --retry-all-errors "$DOWNLOAD_URL" -o runtime/server.jar
+          echo "$SERVER_SHA  runtime/server.jar" | sha256sum -c -
+          cp candidate/WorldEdit.jar runtime/plugins/WorldEdit.jar
+          printf 'eula=true\n' > runtime/eula.txt
+          cat > runtime/server.properties <<'PROPERTIES'
+          motd=CyoriaSMP Universal WorldEdit compatibility test
+          server-ip=127.0.0.1
+          server-port=25565
+          online-mode=false
+          max-players=1
+          view-distance=2
+          simulation-distance=2
+          spawn-protection=0
+          level-name=world
+          PROPERTIES
+          {
+            echo "commit=$CANDIDATE_SHA"
+            echo "platform=$PROJECT"
+            echo "requested_minecraft_version=$REQUESTED_VERSION"
+            echo "resolved_minecraft_version=$RESOLVED_VERSION"
+            echo "server_build=$BUILD"
+            echo "server_channel=$CHANNEL"
+            echo "server_sha256=$SERVER_SHA"
+            sha256sum runtime/plugins/WorldEdit.jar
+          } | tee runtime/evidence.txt
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Start server and verify WorldEdit enablement
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd runtime
+          java -Xms1G -Xmx3G -jar server.jar --nogui > server.log 2>&1 &
+          PID=$!
+          trap 'kill -TERM "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true' EXIT
+          READY=0
+          for i in $(seq 1 180); do
+            if grep -q "Done (" server.log; then READY=1; break; fi
+            if ! kill -0 "$PID" 2>/dev/null; then
+              cat server.log
+              exit 1
+            fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+          grep -Eiq "Enabling WorldEdit" server.log
+          if grep -Eiq "Could not load 'plugins/WorldEdit.jar'|Error occurred while enabling WorldEdit|\[WorldEdit\].*Severe Error" server.log; then
+            grep -Ein "Could not load|Error occurred while enabling|Severe Error|Exception|Caused by" server.log | tail -n 120 || true
+            exit 1
+          fi
+          echo "Server startup and WorldEdit enablement passed"
+          grep -Ei "Done \(|Enabling WorldEdit" server.log | tail -n 80 || true
+
+      - name: Upload runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: worldedit-${{ matrix.platform }}-${{ matrix.minecraft_version }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            runtime/evidence.txt
+            runtime/server.log
+          if-no-files-found: warn
+          retention-days: 30
